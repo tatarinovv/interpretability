@@ -67,6 +67,19 @@ def _default(o: Any):
     raise TypeError(f"not serialisable: {type(o)}")
 
 
+def torch_load(path: str | Path, map_location="cpu"):
+    """``torch.load`` for files this repo wrote itself.
+
+    torch >= 2.6 defaults to ``weights_only=True``, which chokes on the plain
+    python objects we store next to the tensors (configs, histories, feature
+    ids).  These are our own artifacts, so unpickling them is safe.
+    """
+    try:
+        return torch.load(path, map_location=map_location, weights_only=False)
+    except TypeError:  # torch < 2.0 has no weights_only argument
+        return torch.load(path, map_location=map_location)
+
+
 def unit(v: torch.Tensor, eps: float = 1e-8) -> torch.Tensor:
     """L2-normalise the last dimension."""
     return v / (v.norm(dim=-1, keepdim=True) + eps)

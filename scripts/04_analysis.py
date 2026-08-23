@@ -30,7 +30,7 @@ from steerdn.denoisers import load_denoiser  # noqa: E402
 from steerdn.evaluate import build_method_specs  # noqa: E402
 from steerdn.model import HookedLM  # noqa: E402
 from steerdn.plotting import plot_curve, plot_effective_alpha, plot_interference  # noqa: E402
-from steerdn.utils import ensure_dir, load_json, save_json, set_seed  # noqa: E402
+from steerdn.utils import ensure_dir, load_json, save_json, set_seed, torch_load  # noqa: E402
 from steerdn.vectors import load_sae  # noqa: E402
 
 
@@ -57,8 +57,8 @@ def main() -> None:
 
     lm = HookedLM(cfg["model_name"], layer=cfg["layer"], device=cfg["device"], dtype=cfg["dtype"])
     stats = ActivationStats.load(artifacts / "stats.pt")
-    tokens = torch.load(artifacts / "tokens.pt", map_location="cpu")
-    vectors = torch.load(artifacts / "vectors_val.pt", map_location="cpu")[: args.max_vectors]
+    tokens = torch_load(artifacts / "tokens.pt", map_location="cpu")
+    vectors = torch_load(artifacts / "vectors_val.pt", map_location="cpu")[: args.max_vectors]
 
     sae = None
     if cfg["use_sae"]:

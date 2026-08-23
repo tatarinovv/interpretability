@@ -31,7 +31,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
-from .utils import ensure_dir
+from .utils import ensure_dir, torch_load
 
 
 # --------------------------------------------------------------------------- #
@@ -276,7 +276,7 @@ def save_denoiser(denoiser: nn.Module, cfg: DenoiserConfig, path: str | Path, ex
 
 
 def load_denoiser(path: str | Path, block: Optional[nn.Module] = None, map_location="cpu"):
-    ck = torch.load(path, map_location=map_location)
+    ck = torch_load(path, map_location=map_location)
     cfg = DenoiserConfig(**ck["config"])
     model = build_denoiser(cfg, block=block)
     model.load_state_dict(ck["state_dict"])

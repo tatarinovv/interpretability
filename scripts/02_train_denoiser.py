@@ -27,7 +27,8 @@ from steerdn.config import SMOKE_OVERRIDES, add_common_args, load_config  # noqa
 from steerdn.denoisers import DenoiserConfig, build_denoiser, save_denoiser  # noqa: E402
 from steerdn.model import HookedLM  # noqa: E402
 from steerdn.train import TrainConfig, clean_lm_loss, train_l2, train_lm_constrained  # noqa: E402
-from steerdn.utils import ensure_dir, human_params, save_json, set_seed, unit  # noqa: E402
+from steerdn.utils import (ensure_dir, human_params, save_json, set_seed, torch_load,
+                           unit)  # noqa: E402
 from steerdn.vectors import random_directions  # noqa: E402
 
 
@@ -41,7 +42,7 @@ def build_training_directions(cfg, artifacts: Path, d_model: int, device) -> tor
     if not sae_path.exists():
         print("[02] no sae_dirs.pt -- falling back to random directions")
         return rand
-    d = torch.load(sae_path, map_location="cpu")
+    d = torch_load(sae_path, map_location="cpu")
     train_dirs = unit(d["train"].to(torch.float32)).to(device)
     if src == "sae_train":
         return train_dirs
@@ -76,8 +77,8 @@ def main() -> None:
     lm = HookedLM(cfg["model_name"], layer=cfg["layer"], device=cfg["device"],
                   dtype="float32" if cfg["objective"] in ("lm_constrained", "hybrid") else cfg["dtype"])
     stats = ActivationStats.load(artifacts / "stats.pt").to(lm.device)
-    acts = torch.load(artifacts / "acts.pt", map_location="cpu")
-    tokens = torch.load(artifacts / "tokens.pt", map_location="cpu")
+    acts = torch_load(artifacts / "acts.pt", map_location="cpu")
+    tokens = torch_load(artifacts / "tokens.pt", map_location="cpu")
 
     n_val = max(int(0.02 * acts.shape[0]), 256)
     val_acts = acts[:n_val].to(torch.float32)

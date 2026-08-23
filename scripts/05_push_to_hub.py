@@ -73,7 +73,7 @@ def main() -> None:
     from huggingface_hub import HfApi, create_repo
 
     src = Path(args.artifacts) / "checkpoints" / f"{args.ckpt}.pt"
-    ck = torch.load(src, map_location="cpu")
+    ck = torch.load(src, map_location="cpu", weights_only=False)
     cfg = ck["config"]
     extra = ck.get("extra", {})
     tcfg = extra.get("train_config", {})

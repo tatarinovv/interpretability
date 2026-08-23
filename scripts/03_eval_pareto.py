@@ -26,7 +26,7 @@ from steerdn.evaluate import (EvalConfig, auc_pareto, build_method_specs, concep
 from steerdn.metrics import Evaluator  # noqa: E402
 from steerdn.model import HookedLM  # noqa: E402
 from steerdn.plotting import plot_curve, plot_pareto  # noqa: E402
-from steerdn.utils import ensure_dir, save_json, set_seed  # noqa: E402
+from steerdn.utils import ensure_dir, save_json, set_seed, torch_load  # noqa: E402
 from steerdn.vectors import SteeringVector, load_sae  # noqa: E402
 
 
@@ -55,8 +55,8 @@ def main() -> None:
     lm = HookedLM(cfg["model_name"], layer=cfg["layer"], device=cfg["device"], dtype=cfg["dtype"])
     evaluator = Evaluator(cfg["evaluator_name"], device=cfg["device"], dtype=cfg["dtype"])
     stats = ActivationStats.load(artifacts / "stats.pt")
-    tokens = torch.load(artifacts / "tokens.pt", map_location="cpu")
-    raw_vectors = torch.load(artifacts / "vectors_val.pt", map_location="cpu")
+    tokens = torch_load(artifacts / "tokens.pt", map_location="cpu")
+    raw_vectors = torch_load(artifacts / "vectors_val.pt", map_location="cpu")
     if args.max_vectors:
         raw_vectors = raw_vectors[: args.max_vectors]
 

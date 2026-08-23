@@ -9,7 +9,7 @@ import torch
 from torch import Tensor
 
 from .model import HookedLM
-from .utils import ensure_dir
+from .utils import ensure_dir, torch_load
 
 FALLBACK_CORPUS = [
     "The history of the printing press is a history of falling costs.",
@@ -80,7 +80,7 @@ class ActivationStats:
 
     @staticmethod
     def load(path: str | Path) -> "ActivationStats":
-        d = torch.load(path, map_location="cpu")
+        d = torch_load(path, map_location="cpu")
         return ActivationStats(d["mean"], d["std"], float(d["mean_norm"]),
                                d["pca_components"], d["pca_eigvals"])
 
