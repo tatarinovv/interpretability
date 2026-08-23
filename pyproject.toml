@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "steerdn"
+version = "0.1.0"
+description = "Cheap denoising for activation steering in language models"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "torch>=2.1",
+    "transformers>=4.40",
+    "numpy>=1.24",
+    "matplotlib>=3.7",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+sae = ["sae-lens>=3.0", "datasets>=2.18"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,43 @@
+# Sized for a free Colab T4 (~40 min for the whole pipeline).
+model_name: gpt2
+evaluator_name: gpt2-large
+layer: 6
+dtype: float32          # fp32 keeps the LM-loss objective's gradients well behaved
+device: auto
+seed: 0
+
+corpus: NeelNanda/pile-10k
+n_docs: 3000
+seq_len: 128
+max_tokens: 200000
+n_token_blocks: 1500
+
+use_sae: true
+sae_release: gpt2-small-res-jb
+n_candidate_features: 256
+n_val_features: 6
+
+denoiser_kind: mlp
+hidden: 2048
+n_hidden_layers: 2
+conditional: true
+
+objective: lm_constrained
+apply_mode: ocd
+steps: 1500
+batch_size: 2048
+lr: 1.0e-3
+alpha_max: 6.0
+lm_batch_size: 4
+lm_seq_len: 128
+trust_weight: 0.0
+direction_source: random
+n_train_directions: 8192
+
+alphas: [0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0]
+n_prompts: 24
+samples_per_prompt: 2
+max_new_tokens: 48
+gen_batch_size: 24
+positions: all
+eval_kl: true

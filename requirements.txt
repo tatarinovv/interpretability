@@ -1,0 +1,9 @@
+torch>=2.1
+transformers>=4.40
+datasets>=2.18
+matplotlib>=3.7
+numpy>=1.24
+pyyaml>=6.0
+# optional: SAE steering vectors + the SAE concept probe.
+# Everything except the SAE-based concept score works without it.
+sae-lens>=3.0

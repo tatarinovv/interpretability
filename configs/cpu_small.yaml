@@ -1,0 +1,31 @@
+# A cut-down configuration that finishes on a laptop CPU (numbers will be noisy).
+model_name: gpt2
+evaluator_name: gpt2          # gpt2-large is too slow on CPU; note the caveat in the report
+layer: 6
+dtype: float32
+device: cpu
+
+corpus: NeelNanda/pile-10k
+n_docs: 400
+seq_len: 96
+max_tokens: 40000
+n_token_blocks: 300
+
+use_sae: true
+n_candidate_features: 128
+n_val_features: 3
+
+hidden: 1024
+objective: l2_spike
+apply_mode: ocd
+steps: 600
+batch_size: 1024
+lm_batch_size: 2
+lm_seq_len: 64
+
+alphas: [0.0, 1.0, 2.0, 4.0]
+n_prompts: 8
+samples_per_prompt: 1
+max_new_tokens: 32
+gen_batch_size: 8
+eval_kl: false
