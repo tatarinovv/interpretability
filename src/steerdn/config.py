@@ -41,7 +41,7 @@ DEFAULTS: Dict[str, Any] = {
     "batch_size": 2048,
     "lr": 1e-3,
     "alpha_max": 4.0,
-    "lm_batch_size": 4,
+    "lm_batch_size": 8,
     "lm_seq_len": 128,
     "trust_weight": 0.0,
     "n_train_directions": 4096,

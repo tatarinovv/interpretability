@@ -16,6 +16,20 @@ inference time:
 
 The **firewall**: ``directions`` passed in here must come from the training split
 (``vectors.split_features``) or be random.  Validation vectors are never used.
+
+WARNING -- ``l2_spike`` + ``apply_mode="ocd"`` is provably degenerate
+--------------------------------------------------------------------
+A rank-1 corruption ``x = h + a*u`` leaves the orthogonal complement of ``u``
+untouched, so ``P_perp x = P_perp h`` and the OCD-constrained L2 loss reduces to
+
+    ||h - h*||^2 = a^2 + ||P_perp (D(x) - x)||^2,
+
+whose unique minimiser is ``D(x) = x``: the identity.  In the run reported in
+``report/report.md`` this checkpoint reproduced raw steering bit-for-bit in 96/96
+evaluation cells.  L2 reconstruction cannot supervise off-target repair when the
+corruption is rank-1 -- only an objective that sees the model's output
+distribution (``lm_constrained``) can.  The combination is kept here because the
+negative result is the point.
 """
 from __future__ import annotations
 

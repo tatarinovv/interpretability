@@ -1,126 +1,131 @@
 # Repairing activation steering without undoing it
 
-**A single-step, constrained denoiser for the residual stream of GPT-2**
-
-> **Status of this document.** Method, protocol, hypotheses and analysis plan are
-> final. Every cell marked `TBD` is filled by running `bash scripts/run_all.sh`
-> (≈40 min on a T4); Appendix A lists exactly which command produces which
-> number. **Do not report any `TBD` cell as a result.** Sections marked
-> *"expected"* state a prediction that the experiment is designed to falsify —
-> if the experiment comes out the other way, the prediction is what gets
-> rewritten, not the data.
+**A constrained single-step denoiser for the residual stream of GPT-2 — and why it does not work**
 
 ---
 
 ## 1. Summary
 
-Activation steering writes a direction into a model's residual stream,
-`h ← h + αv`, and trades fluency for concept strength as `α` grows. [GLP][glp]
-shows that a *generative prior over activations* (a diffusion model trained on
-~1B residual-stream activations) can repair the damage and lift that trade-off,
-at the cost of a large model to train and a multi-step sampler at inference.
+Activation steering writes a direction into a model's residual stream, `h ← h + αv`,
+and trades fluency for concept strength as `α` grows. [GLP][glp] shows that a
+generative prior over activations (diffusion models trained on ~1B residual-stream
+activations) can repair the damage and lift that trade-off. This work asks whether
+a **single-step, ~7.9 M-parameter denoiser** can buy a useful fraction of that,
+and — more importantly — builds the measurement apparatus needed to tell a real
+gain from an illusory one.
 
-This work asks how much of that benefit survives if the prior is replaced by a
-single-step, ~5M-parameter denoiser — and finds that the answer depends almost
-entirely on a detail that is easy to get wrong.
+**The headline is negative, and it is the result.** Across 16 held-out steering
+directions, 7 values of `α`, 5 denoiser variants and 3 different fluency axes,
+**no denoiser variant beats plain `h + αv`**. The falsification test in §6 shows
+why: every variant that appears to help does so by silently shrinking the
+steering, and at *equal effective* `α` all of them are worse than raw steering
+(median Δ perplexity between −562 and −3032; only 19–28 % of matched pairs
+improve at all).
 
-**Contributions.**
+Four things came out of the run that are worth more than a positive number would
+have been:
 
-1. **A failure mode of the obvious approach, stated and predicted analytically.**
-   A denoiser trained on `L = ‖h − D(h+ε)‖²` and applied as `D(h+αv)` cannot
-   distinguish the steering vector from the corruption it was trained to remove.
-   Under a linear-Gaussian model the MMSE denoiser is exactly a shrinkage
-   operator, so it maps `αv ↦ αKv` — a **direction-dependent rescaling of α**
-   (§4). It therefore slides along the existing Pareto front instead of lifting
-   it, and it damages clean activations even when nothing is being steered.
-2. **Orthogonal-correction denoising (OCD)**, an application rule that makes any
-   denoiser safe to use for steering: project the denoiser's proposed correction
-   onto the orthogonal complement of `v`. The injected component is then
-   preserved *exactly*, at every token, independently of what the network does
-   (§5.1, unit-tested).
-3. **A training objective that only the constraint makes possible.** With the
-   parallel component pinned, we can train the denoiser to minimise the frozen
-   LM's cross-entropy on natural text *while a random rank-1 spike is injected*
-   (§5.3). Deleting the spike is not an available shortcut, so the objective
-   directly optimises the fluency axis. This is cheaper than a generative prior
-   and is trained without ever seeing an evaluation direction.
-4. **A falsification test for this whole family of methods** (§8.1): re-parameterise
-   every Pareto curve by the *measured* effective α. Gains that are really
-   α-rescaling in disguise disappear; gains that are real survive. We apply it
-   to our own method.
-5. **A mechanistic account** (§8.3): steering buys concept strength partly by
-   lighting up unrelated SAE features (superposition interference). We measure
-   on-target vs collateral feature activation and test whether the constrained
-   denoiser suppresses the collateral while preserving the target.
+1. **A degeneracy proof, confirmed to machine precision.** Training an L2
+   denoiser on the corruption it actually meets at inference (a rank-1 spike)
+   *under the projection rule that protects the steering* has the identity as its
+   exact global optimum (§4.2). The trained network is bit-identical to no
+   intervention in **96 / 96** (direction, α) evaluation cells. L2 reconstruction
+   cannot supervise off-target repair at all; only a distribution-level objective
+   can.
+2. **The naive denoiser is an α-knob, as predicted analytically.** The
+   linear-Gaussian analysis of §4.1 predicts `αv ↦ αKv` with `K` a shrinkage
+   operator. Measured: requested `α = 6` → effective `α = 2.94`; `α = 2` → `0.71`
+   (§6, Fig. 2). The norm-preserving baseline is worse still — its effective `α`
+   **saturates at 0.83** no matter what is requested.
+3. **Preserving the component along `v` does not preserve its causal effect.**
+   The LM-constrained denoiser holds `⟨h*−h, v̂⟩ = α` exactly by construction, cuts
+   the distributional damage nearly in half (KL 10.8 → 5.2 at `α = 6`) — and the
+   concept score collapses with it (70.6 → 23.0). This is the sharpest limitation
+   of the whole idea, and our own protocol found it.
+4. **Two measurement traps that will fool anyone who repeats this experiment**
+   (§7): perplexity is *non-monotone* in `α` on GPT-2 (degenerate repetition is
+   easy to predict, so ppl at `α = 1` is 985 and at `α = 6` is 433), and a
+   logit-lens concept probe cannot compare two different steering directions.
 
-**Headline result.** `TBD` — see Table 3.
+Everything below is measured on the run in `results/`; `artifacts/meta.json`
+records the exact configuration and environment.
 
 ---
 
-## 2. Setup and notation
+## 2. Setup
 
 | | |
 |---|---|
-| Model | `gpt2` (12 blocks, `d = 768`), frozen |
-| Intervention site | residual stream after block 6, i.e. `resid_post(6) = resid_pre(7)` — "after the middle layer" |
-| Positions | all token positions (prompt and generated); ablated in §9 |
-| Steering vectors | (a) SAE decoder rows from `gpt2-small-res-jb` at the matching hook; (b) difference-of-means "persona" vectors for `anger`, `medicine`, `pirate`, `formality` |
-| Strength | `α` in units of `E‖h‖` at the site (`E‖h‖ = TBD`), so one sweep is comparable across vectors and layers |
+| Model | `gpt2` (12 blocks, `d = 768`), frozen, fp32 |
+| Intervention site | residual stream after block 6 (`resid_post(6) = resid_pre(7)`) |
+| Positions | all token positions (prompt and generated) |
+| `E‖h‖` at the site | **112.61** — `α` is always quoted in these units |
 | Evaluator | `gpt2-large`, never the steered model |
-| Denoiser | 2-hidden-layer residual MLP, `d → 2048 → 2048 → d`, FiLM-conditioned on the relative perturbation size, zero-initialised output (identity at init), ≈5.3M params |
+| Corpus | `NeelNanda/pile-10k` → 200 k activations, 1 500 blocks × 128 tokens |
+| SAE | `gpt2-small-res-jb`, `blocks.7.hook_resid_pre`, 24 576 features |
+| Denoiser | 768 → 2048 → 2048 → 768 residual MLP, FiLM-conditioned on the relative perturbation size, zero-init output (identity at init) — **7 875 584 params** |
+| Training | 1 500 steps; L2 objectives 45 s, LM-constrained 125 s on a T4 |
+| Environment | torch 2.11.0+cu128, transformers 5.15.0, sae\_lens 6.49.1, Tesla T4 |
 
-Write `v̂ = v/‖v‖`, `h_s = h + αv̂·‖v‖` (we always use unit `v`, so `h_s = h + αv̂`
-with `α` already scaled by `E‖h‖`), and `D(·)` for the denoiser.
+**Direction firewall.** 250 SAE features (train) and 6 (validation: 2366, 571,
+4830, 9472, 4164, 5248) were split once, deterministically, and are disjoint. The
+denoisers were trained on **8 192 random unit directions** and never saw any SAE
+direction at all, let alone a validation one.
 
-**Direction firewall.** SAE features that fire on natural text are ranked and
-split once, deterministically, into disjoint *train* and *val* sets
-(`vectors.split_features`). Training only ever sees random unit directions or
-the train half; **every direction used in any evaluation is held out**, and the
-persona vectors are held out by construction (they are not SAE directions at
-all). This is the condition the task calls out explicitly, and it is enforced in
-code rather than by convention.
+**Evaluation set — 16 held-out directions:** 6 SAE decoder columns (`sae:*`),
+6 interference-free directions for the same 6 features (`saeperp:*`, §8), and 4
+difference-of-means persona vectors (anger, medicine, pirate, formality).
+78 (method, α) points per direction → **1 248 evaluation rows**, each from 48
+continuations (24 neutral prompts × 2 samples × 48 new tokens). Generation is
+seeded per batch, so every method sees the same prompts and the same sampling
+noise: comparisons are paired.
+
+**Unsteered reference:** perplexity 46.7, distinct-2 0.938, distinct-3 0.998.
 
 ---
 
-## 3. Why steering breaks the model
+## 3. Method
 
-Three non-exclusive hypotheses, each with a measurement:
+### 3.1 Orthogonal-correction denoising (OCD)
 
-| # | Hypothesis | Measurement | Falsified if |
+Let `δ = D(h_s) − h_s` be the correction the denoiser proposes for the steered
+activation `h_s = h + αv̂`. Apply only its component orthogonal to `v̂`:
+
+```
+h* = h_s + (I − v̂v̂ᵀ)·δ        ⟹   ⟨h* − h, v̂⟩ = α   exactly, for any D
+```
+
+Motivation: a denoiser cannot distinguish the steering vector from the corruption
+it was trained to remove, so the naive rule `ĥ = D(h+αv)` deletes the steering
+along with the damage. The projection makes that impossible.
+
+Verified twice: as an exact identity in `tests/test_core.py`, and in production —
+every `denoise_ocd[*]` row in `results/geometry_main.json` has effective `α` equal
+to the requested `α` to two decimals (Fig. 2).
+
+### 3.2 Four training objectives
+
+| tag | corruption | applied during training as | note |
 |---|---|---|---|
-| H1 | **Norm inflation.** `‖h+αv‖ ≫ ‖h‖` changes what LayerNorm hands to later blocks. | `norm_ratio` in `analysis.intervention_geometry` | norm-preserving steering (`norm` baseline) recovers most of the lost fluency — then the problem is *only* scale |
-| H2 | **Off-manifold displacement.** The steered point leaves the typical set of activations the later layers were trained on. | diagonal Mahalanobis distance, residual outside the top-128 PCA subspace | steered points stay as typical as clean ones while perplexity still explodes |
-| H3 | **Superposition interference.** Because SAE decoder directions are not orthogonal, injecting `αv` also activates unrelated features. | `analysis.feature_interference`: collateral L1 change and count of unrelated features switched on | collateral activation stays flat while perplexity rises |
+| `l2gauss` | `h + ε`, `ε ~ N(0, σ²I)`, `σ ≤ 2·E‖h‖` | naive | the objective in the task statement |
+| `l2flow` | `t·h + (1−t)·ε`, `t ~ U[0,1]` | naive | flow-matching-style noising |
+| `l2spike` | `h + a·u`, `u` random unit, `a ~ U[0,6]·E‖h‖` | OCD | corruption matched to inference |
+| `lmc` | `h + a·u` | OCD | minimise the frozen LM's CE on natural text |
+| `lora` | `h + a·u` | OCD | same objective, denoiser = a copy of the block's own `ln_2+mlp` with a rank-16 LoRA |
 
-Expected: H1 explains a minority of the damage (the `norm` baseline helps but
-saturates), H2 and H3 are two views of the same thing, and H3 is the one that
-tells us *what* a denoiser must remove.
-
-**Table 1 — geometry of the intervention** (`results/geometry_main.json`)
-
-| method | α | ‖h*‖/E‖h‖ | Mahalanobis | PCA residual | effective α |
-|---|---|---|---|---|---|
-| clean | 0 | TBD | TBD | TBD | 0 |
-| raw | 2 | TBD | TBD | TBD | TBD |
-| raw | 6 | TBD | TBD | TBD | TBD |
-| denoise_ocd[lmc] | 2 | TBD | TBD | TBD | TBD |
-| denoise_ocd[lmc] | 6 | TBD | TBD | TBD | TBD |
+The `lmc` objective is only well-posed *because* of the constraint: without it the
+global optimum is "delete the spike". With `⟨h*−h, û⟩ = a` pinned, the only way to
+lower the LM's cross-entropy is to repair collateral damage.
 
 ---
 
-## 4. The naive denoiser is (approximately) an α-knob
+## 4. Two analytical results
 
-Take the objective from the task statement literally:
+### 4.1 The naive denoiser is a shrinkage operator
 
-```
-ĥ = D(h + ε),  ε ~ N(0, σ²I),   L = ‖h − ĥ‖²
-```
-
-and apply it at inference as `ĥ = D(h + αv)`.
-
-**Analysis.** Model natural activations as `h ~ N(μ, Σ)`. With independent
-Gaussian corruption the MMSE denoiser — the minimiser of the training loss over
-all measurable functions — is linear and known in closed form:
+Model natural activations as `h ~ N(μ, Σ)` and the training corruption as
+`x = h + ε`, `ε ~ N(0, σ²I)`. The minimiser of `E‖h − D(x)‖²` over all measurable
+`D` is linear and known:
 
 ```
 D*(x) = μ + K(x − μ),        K = Σ(Σ + σ²I)⁻¹.
@@ -129,319 +134,314 @@ D*(x) = μ + K(x − μ),        K = Σ(Σ + σ²I)⁻¹.
 Feeding it a *steered* activation gives
 
 ```
-D*(h + αv) = μ + K(h − μ)  +  α·Kv.
-             └── shrunken clean part ──┘   └─ shrunken steering ─┘
+D*(h + αv) = [μ + K(h − μ)]  +  α·Kv
+              └ shrunken clean part ┘   └ shrunken steering ┘
 ```
 
-Two consequences, both of which we measure:
+Two testable predictions, both confirmed:
 
-1. **The steering term is rescaled, not repaired.** In the eigenbasis of `Σ`,
-   `K` has eigenvalues `λᵢ/(λᵢ+σ²) ∈ (0,1)`, so `‖Kv‖ < ‖v‖` and the effective
-   strength along `v̂` becomes `α·(v̂ᵀKv̂) < α`. The denoiser also *rotates* the
-   direction toward high-variance components. Since the model's damage is
-   monotone in effective α, "denoising" here mostly reproduces a point that
-   plain steering already reaches at a smaller α. **Prediction: the naive
-   denoiser's Pareto curve collapses onto the raw curve once re-parameterised by
-   effective α** (test in §8.1).
-2. **Clean activations are damaged too.** `D*(h) = μ + K(h−μ) ≠ h`: the operator
-   shrinks the model's own signal toward the mean whether or not anything is
-   being steered. **Prediction: applying the naive denoiser at `α = 0` already
-   costs perplexity.** We measure this explicitly — the `α = 0` row of every
-   `denoise_naive[...]` curve is exactly this identity cost.
+* **the steering is rescaled, not repaired** — `K` has eigenvalues
+  `λᵢ/(λᵢ+σ²) ∈ (0,1)`, so effective `α` becomes `α·(v̂ᵀKv̂) < α`.
+  Measured for `l2gauss`: 0.29, 0.40, 0.71, 1.24, 1.82, 2.94 for requested
+  0.5, 1, 2, 3, 4, 6 — a shrinkage factor of ≈ 0.5 at the top end;
+* **clean activations are damaged too** — `D*(h) ≠ h`. Measured: applying the
+  naive denoiser at `α = 0` costs perplexity 46.7 → 78.0 (+67 %) and switches off
+  26 % of the model's active SAE features (274.8 → 204.5 per token).
 
-The analysis is for the Bayes-optimal denoiser in the linear-Gaussian case; a
-finite MLP trained on real activations is not exactly `K`, which is why the
-prediction is stated as something to be tested rather than assumed. The
-`l2_gauss` checkpoint exists precisely to test it.
+### 4.2 L2 + matched corruption + OCD is exactly degenerate
 
-**Table 2 — identity cost at α = 0** (`results/eval_rows_main.json`)
+**Proposition.** Let the corruption be `x = h + a·u` with `‖u‖ = 1`, and let the
+denoiser be applied under the OCD rule `h* = x + P_⊥(D(x) − x)`, `P_⊥ = I − uuᵀ`.
+Then
 
-| denoiser | objective | ppl at α=0 | Δ vs clean |
+```
+‖h − h*‖²  =  ‖P_∥(h − x)‖² + ‖P_⊥(h − x) − P_⊥(D(x) − x)‖²
+           =  a²             + ‖P_⊥(D(x) − x)‖²
+```
+
+because a rank-1 corruption leaves the orthogonal complement untouched:
+`P_⊥x = P_⊥h`. The first term is fixed; the second is minimised **exactly** at
+`P_⊥(D(x) − x) = 0`. The identity is the unique global optimum. ∎
+
+**Confirmation.** The `l2spike` checkpoint reproduces raw steering *bit-for-bit*
+in **96 / 96** (direction, α) cells — identical perplexity, identical concept
+score, identical text — and its identity cost at `α = 0` is exactly zero
+(ppl 46.7, dist-2 0.938, KL −0.00). The zero-initialised output layer never moved,
+because there was no gradient to move it.
+
+**Consequence.** The two ideas that look most sensible in isolation — train on the
+corruption you will actually meet, and protect the steering direction — are
+*jointly* empty under an L2 objective. Off-target repair can only be supervised by
+something that looks at the model's output distribution. That is an argument for
+the `lmc` objective, not against it.
+
+---
+
+## 5. Results
+
+**Table 1 — Pareto quality, mean over the 16 held-out directions.** AUC is the
+mean achievable concept score over a fixed 0–100 grid of the fluency axis (higher
+is better). Three different fluency axes, because perplexity alone is unreliable
+here (§7.1).
+
+| method | AUC (ppl axis) | AUC (distinct-2 axis) | AUC (KL axis) |
 |---|---|---|---|
-| — (clean) | — | TBD | 0 |
-| `l2gauss` | `l2_gauss`, naive | TBD | TBD |
-| `l2flow` | `l2_flow`, naive | TBD | TBD |
-| `l2spike` | `l2_spike`, OCD | TBD | TBD |
-| `lmc` | `lm_constrained`, OCD | TBD | TBD |
-| `lora` | `lm_constrained`, OCD, model MLP | TBD | TBD |
+| **`raw` — h + αv** | **36.26** | **63.55** | **29.61** |
+| `denoise_ocd[l2spike]` | 36.26 | 63.55 | 29.61 | ← *identical to `raw`, see §4.2* |
+| `denoise_ocd[l2flow]` | 31.28 | 55.12 | 26.04 |
+| `denoise_ocd[l2gauss]` | 28.98 | 56.31 | 21.17 |
+| `denoise_ocd[lora]` | 24.91 | 44.88 | 25.29 |
+| `denoise_naive[l2flow]` | 25.74 | 36.35 | 22.03 |
+| `denoise_naive[l2gauss]` | 23.90 | 39.64 | 22.88 |
+| `norm` — norm-preserving | 22.53 | 31.14 | 18.47 |
+| `denoise_ocd[lmc]` | 17.03 | 42.21 | 25.91 |
+| `denoise_naive[lmc]` | 17.07 | 34.45 | 23.17 |
 
----
+Raw steering is first or joint-first on every axis. The ordering is stable across
+axes, which is the one reassuring thing about it.
 
-## 5. Method
+![Pareto front](figures/fig1_pareto.png)
 
-### 5.1 Orthogonal-correction denoising (OCD)
+*Fig. 1 — fluency (distinct-2) against concept strength (the target SAE feature
+re-encoded from the generated text), averaged over the 6 held-out SAE directions.
+Ideal is top-right. Every method traces essentially the same front.*
 
-Let `δ = D(h_s) − h_s` be the correction the denoiser proposes. Apply only its
-component orthogonal to the steering direction:
+**Table 2 — identity cost.** The denoiser applied at `α = 0`, i.e. what it costs
+when there is nothing to repair.
 
-```
-h* = h_s + (I − v̂v̂ᵀ)·δ
-```
+| denoiser | ppl (clean = 46.7) | distinct-2 (clean = 0.938) | KL vs clean |
+|---|---|---|---|
+| `l2spike` | 46.7 | 0.938 | −0.00 |
+| `l2flow` | 50.5 | 0.945 | 0.02 |
+| `lmc` | 72.2 | 0.947 | 0.33 |
+| `l2gauss` | 78.0 | 0.948 | 0.07 |
+| `lora` | 85.3 | 0.949 | 0.48 |
 
-Then for any `D`, at every token,
+Every denoiser except the degenerate one damages the model before any steering
+happens — the second prediction of §4.1.
 
-```
-⟨h* − h, v̂⟩ = ⟨αv̂ + (I − v̂v̂ᵀ)δ, v̂⟩ = α.
-```
+**Table 3 — what the intervention does to the activation** (`sae:2366`, held out).
 
-The requested steering strength survives *exactly*; only the collateral damage
-is up for repair. (`tests/test_core.py` asserts this to numerical precision, and
-that `gain = 1` recovers the naive rule, so OCD is a strict generalisation.)
-
-Under the linear-Gaussian model of §4 this replaces the shrinkage `K` by
-`I + (I − v̂v̂ᵀ)(K − I)`: the same repair operator, forbidden to touch `v̂`.
-
-A knob `gain ∈ [0,1]` interpolates between OCD (`0`) and naive (`1`); we sweep it
-in §9 to check that the benefit really comes from the constraint and not from
-some intermediate value.
-
-### 5.2 Matched corruption
-
-Isotropic Gaussian noise is not what the denoiser meets at inference. At
-inference the corruption is a **single rank-1 spike of large magnitude**, shared
-across all token positions. We therefore train on exactly that:
-
-```
-x = h + a·u,    u ~ Uniform(S^{d-1}),   a ~ U[0, α_max]·E‖h‖
-```
-
-with `u` drawn from random unit directions (default) or from the *train* half of
-the SAE feature split, never from the evaluation directions. Because `a` ranges
-down to 0, the denoiser also learns to leave *un*-corrupted activations alone —
-the identity cost of §4 becomes something the training distribution penalises
-rather than ignores.
-
-We keep the task's two suggested noising schemes as ablations: `l2_gauss`
-(`h + ε`) and `l2_flow` (`t·h + (1−t)·ε`, `t ~ U[0,1]`, denoiser conditioned on
-`t`). Conditioning is on the *relative perturbation size* `r = ‖x − h‖/‖x‖`,
-which is computable at inference (`r = α/‖h_s‖`) — a conditioning signal that is
-only available at training time would be useless.
-
-### 5.3 Constrained LM-loss objective (ours)
-
-L2 reconstruction is a proxy: it treats every direction in activation space as
-equally important, whereas the model only cares about directions that change its
-predictions. With the OCD constraint in place we can optimise the thing we
-actually want:
-
-```
-minimise_D   E_{x ~ natural text, u ~ S^{d-1}, a ~ U[0,α_max]}  CE( LM_frozen(x | intervene(h ↦ h*)),  x )
-      where  h* = h + a·u + (I − ûûᵀ)(D(h + a·u) − (h + a·u))
-```
-
-The LM is frozen; gradients reach only the denoiser. **Without the constraint
-this objective is degenerate** — the global optimum is "remove the spike", i.e.
-`D(h+au) = h`, which is exactly the failure mode of §4. With the constraint,
-`⟨h* − h, û⟩ = a` always, so the only way to lower the loss is to make the
-steered state one on which the rest of the network still predicts natural text
-well. An optional trust term `λ‖h* − h_s‖²` keeps the correction small (default
-`λ = 0`, swept in §9).
-
-Cost: one forward + backward through a frozen GPT-2 per step, ~`TBD` minutes for
-1500 steps on a T4. No generative model, no sampler, no multi-step inference —
-serving cost is one MLP evaluation per token.
-
-### 5.4 Fine-tuning the model's own MLP instead
-
-The task asks whether an existing MLP can be reused so the architecture does not
-change. `denoisers.ModelMLPDenoiser` copies `ln_2 + mlp` of the intervention
-block and trains a rank-16 LoRA on `c_fc`/`c_proj` with the same objective
-(`--denoiser-kind model_mlp`). At serving time the adapter can be merged into the
-block's weights, so steering costs **zero extra parameters and zero extra
-latency** — the block simply runs twice. Whether it matches the standalone
-denoiser is an empirical question (Table 3, row `lora`).
-
----
-
-## 6. Evaluation protocol
-
-**Fluency axis.**
-
-* `ppl` — perplexity of the *generated continuation only*, scored by
-  **`gpt2-large`**. Scoring with the steered model would reward the intervention
-  for making its own outputs likely.
-* `dist-1/2/3`, `rep-4` — degeneracy detectors. Steering collapse often shows up
-  as repetition before perplexity notices.
-* `kl_clean` — `KL(clean ‖ intervened)` of next-token distributions on held-out
-  natural text. Generation-free and low-variance, so it separates "damage to the
-  model" from "damage to one sample".
-* `fluency` — a monotone 0–100 rescaling of `ppl` relative to unsteered
-  generation, only so the figure is comparable to the one in the task statement.
-  It never changes method ordering.
-
-**Concept axis.** Two probes, deliberately with different failure modes:
-
-* `concept_sae` — re-encode the generated text with the SAE and read the target
-  feature. Sensitive, but shares a basis with the steering vector.
-* `concept_lexical` — fraction of generated tokens in the top-32 tokens promoted
-  by `v` through the unembedding (logit lens). **Uses no SAE at all.** If the two
-  probes agree, the effect is not an artefact of the SAE basis; if they disagree,
-  that disagreement is itself a result and is reported.
-
-We do not use an LLM judge (the persona-vectors protocol) because it needs an
-API; the two-probe design is the honest substitute, and the gap it leaves is
-noted in §10.
-
-**Pairing.** Generation is seeded per batch, so every method sees the same
-prompts *and* the same sampling noise. Comparisons are paired.
-
-**Aggregation.** `concept@fluency≥70` (best concept score reachable while staying
-within a fixed fluency budget) is the headline; `AUC` averages the achievable
-concept score over the whole fluency axis on a fixed grid, so a method is not
-rewarded merely for covering a wider range of α.
-
----
-
-## 7. Results
-
-**Table 3 — main comparison**, mean over `TBD` held-out steering vectors
-(`results/summary_main.json`)
-
-| method | AUC (lexical probe) | AUC (SAE probe) | concept@fluency≥70 | concept@fluency≥50 |
+| method | α | ‖h*‖ / E‖h‖ | Mahalanobis | effective α |
 |---|---|---|---|---|
-| `raw` (h + αv) | TBD | TBD | TBD | TBD |
-| `norm` (norm-preserving) | TBD | TBD | TBD | TBD |
-| `denoise_naive[l2gauss]` | TBD | TBD | TBD | TBD |
-| `denoise_naive[l2flow]` | TBD | TBD | TBD | TBD |
-| `denoise_ocd[l2spike]` | TBD | TBD | TBD | TBD |
-| **`denoise_ocd[lmc]`** | TBD | TBD | TBD | TBD |
-| `denoise_ocd[lora]` | TBD | TBD | TBD | TBD |
+| unsteered | 0 | 1.00 | 27.4 | 0 |
+| `raw` | 2 | 2.34 | 99.8 | 2.00 |
+| `raw` | 6 | 6.21 | 288.9 | 6.00 |
+| `norm` | 6 | 1.00 | 41.3 | **0.83** |
+| `denoise_ocd[l2gauss]` | 6 | 6.40 | 293.9 | 6.00 |
+| `denoise_ocd[lmc]` | 6 | 36.33 | 576.5 | 6.00 |
 
-Figures (`results/figures/`):
-
-* `pareto_<vector>_lexical.png`, `pareto_<vector>_sae.png` — the trade-off curves
-  (the plot to compare with the task statement's figure)
-* `ppl_<vector>.png` — perplexity vs α on a log axis
-* `kl_<vector>.png` — KL(clean‖steered) vs α
-* `effective_alpha_<vector>.png` — requested vs effective α (§8.1)
-* `manifold_<vector>.png`, `interference_<vector>.png` — §8.2, §8.3
-
-**Qualitative samples.** `TBD` — one continuation per method at matched effective
-α, from the `sample` column of `results/eval_rows_main.csv`. Show a case where
-the method helps *and* a case where it does not.
+Steering at `α = 6` inflates the residual norm 6.2× and moves the activation from
+Mahalanobis distance 27 to 289. The OCD correction does not bring it back — it
+cannot, because the displacement *is* the pinned component.
 
 ---
 
-## 8. Analysis
+## 6. The falsification test
 
-### 8.1 Is the gain real, or a disguised α-knob? *(the test that can sink the method)*
+For every `(method, α)` we measured the **effective α**, `⟨h* − h, v̂⟩ / E‖h‖`,
+directly from activations on held-out natural text, and matched each denoised
+point against the raw-steering point with the same effective α.
 
-For every `(method, α)` we measure the **effective α**, `⟨h* − h, v̂⟩ / E‖h‖`,
-directly from activations on held-out text, then join it back onto the Pareto
-rows (`analysis.matched_effective_alpha_table`). For each denoised point we find
-the raw-steering point with the *same effective α* and compare perplexity.
+![Effective alpha](figures/fig2_effective_alpha.png)
 
-* If `ppl(denoised) ≈ ppl(raw at same effective α)` → the method is a rescaling.
-  Report it as a negative result.
-* If `ppl(denoised) < ppl(raw at same effective α)` → the method reaches a state
-  that plain steering cannot reach at any α. That is the claim worth making.
+*Fig. 2 — requested vs effective α. `raw` and every `denoise_ocd` variant lie on
+the identity (they coincide exactly). The naive denoiser shrinks the steering by
+about half; norm-preserving steering saturates at 0.83 and is, to a good
+approximation, an α-clamp rather than a repair.*
 
-By construction OCD has effective α identical to the requested α, so this test is
-non-trivial for it and *automatically damning* for the naive rule.
+![Matched effective alpha](figures/fig4_matched_alpha.png)
 
-**Table 4 — matched effective α** (`results/matched_effective_alpha_main.json`)
+*Fig. 3 — Δ perplexity against raw steering at equal effective α. Every variant is
+worse. `denoise_naive[l2gauss]` −562 (25 % of matched pairs improve),
+`denoise_ocd[l2gauss]` −633 (28 %), `denoise_naive[lmc]` −1506 (19 %),
+`denoise_ocd[lmc]` −3032 (22 %).*
 
-| method | requested α | effective α | ppl | raw ppl at same effective α | Δppl |
-|---|---|---|---|---|---|
-| `denoise_naive[l2gauss]` | 4 | TBD | TBD | TBD | TBD |
-| `denoise_ocd[l2spike]` | 4 | 4.00 | TBD | TBD | TBD |
-| `denoise_ocd[lmc]` | 4 | 4.00 | TBD | TBD | TBD |
+This is the test that decides the question, and it decides it against the method.
+Any future claim in this line of work should be required to pass it.
 
-### 8.2 Does the correction return activations to the manifold?
+### 6.1 Why nothing works here
 
-`norm_ratio`, diagonal Mahalanobis distance and PCA residual for clean, steered
-and denoised activations (Table 1). Expected: raw steering increases all three
-monotonically in α; OCD reduces Mahalanobis distance and PCA residual at fixed
-effective α, but cannot fully normalise them — the pinned component along `v` is
-itself atypical, and that is the irreducible part of the cost.
+The chain is short and each link is measured:
 
-### 8.3 What exactly does the denoiser remove?
+1. **The damage is dominated by the magnitude of the injected component itself.**
+   Norm ratio 6.2× and Mahalanobis 27 → 289 at `α = 6` (Table 3).
+2. **OCD forbids touching exactly that component.** So it can only address
+   second-order effects — and the measurements say the second-order effects are
+   small compared to the first-order one.
+3. **Everything that does reduce the damage reduces the steering.**
+   Norm-preserving: effective α clamped at 0.83. Naive denoiser: shrinkage ≈ 0.5.
+   Both confirmed directly (Fig. 2).
+4. **At equal effective α, nothing beats raw** (Fig. 3).
 
-Encode pre- and post-intervention activations with the SAE and split the change
-into the target feature and everything else:
+### 6.2 The component is not the effect
 
-* `on_target_delta` — activation gained by the steered feature
-* `collateral_l1` — total absolute change over all other features
-* `n_features_newly_active` — unrelated features crossing the "on" threshold
-* `interference_ratio = collateral_l1 / on_target_delta` — **collateral disturbance
-  per unit of concept bought**; lower is better
+`denoise_ocd[lmc]` is the exception that clarifies the rule. It holds effective
+`α = 6.00` exactly, and it genuinely reduces distributional damage:
+KL(clean‖steered) falls from 10.82 (raw) to 5.23, and distinct-2 *rises* from
+0.495 to 0.907 — it prevents the collapse into repetition entirely. But the
+concept score falls with it (lexical 70.6 → 23.0; the SAE probe agrees), and
+perplexity explodes to ~5 900.
 
-Expected: raw steering's interference ratio grows with α (superposition
-interference: `v` is not orthogonal to other decoder directions, so injecting it
-drags neighbours along), while OCD holds `on_target_delta` fixed by construction
-and *reduces* `collateral_l1`. If that is what we see, the mechanism is:
-**the denoiser is a learned interference canceller, not a general-purpose
-projector.** That is a claim about *how* the method works, and it is testable —
-if `collateral_l1` does not drop, the mechanism is something else and we say so.
+So the network satisfied the constraint and neutralised the steering anyway, by
+writing something in the orthogonal complement that cancels `v`'s influence
+downstream. **Pinning `⟨h*−h, v̂⟩` does not pin the causal effect of the
+intervention.** This was listed as a risk before the run and it is what happened;
+the trust-region term `λ‖h*−h_s‖²` (default `λ = 0` in this run) is the available
+mitigation and is untested.
+
+**Caveat, stated plainly:** the `lmc` run also diverged. Its correction reaches
+35× `E‖h‖` at `α = 6` and 1.5× `E‖h‖` even at `α = 0`; training CE oscillated
+between 5.8 and 7.5 against a clean floor of 3.63 and never converged
+(`results/train_lmc.json`). With `lm_batch_size = 4` the gradient noise is
+enormous. **The LM-constrained objective has therefore not been given a fair
+test**, and §9 lists exactly what to change. What *is* established is that it is
+not a free win, and that the constraint alone does not protect the concept.
 
 ---
 
-## 9. Ablations
+## 7. Mechanism, and two measurement traps
 
-| ablation | question | flag |
+### 7.1 Perplexity is non-monotone in α
+
+![Perplexity is non-monotone](figures/fig3_ppl_nonmonotone.png)
+
+*Fig. 4 — raw steering. Median perplexity peaks at α = 1 (985) and then **falls**
+to 433 at α = 6, while distinct-2 decreases monotonically 0.938 → 0.495.*
+
+The reason is visible in the samples: at large `α` GPT-2 collapses into repeating
+the concept's tokens (`" hard hard collabor collabor towards hard hard hard…"`),
+and repetition is *easy to predict*, so the evaluator rewards it. At `α = 4` on
+the strongest direction, perplexity (39) is **lower than unsteered generation**
+(47) while distinct-2 is 0.100.
+
+Anyone drawing a fluency-vs-concept Pareto for GPT-2 with perplexity alone will
+draw a front that curls back on itself and will over-rate high-`α` steering.
+Distinct-n and `KL(clean‖steered)` are monotone throughout and should carry the
+fluency axis; we report all three.
+
+### 7.2 A logit-lens probe cannot compare two directions
+
+The lexical probe (fraction of generated tokens in the top-32 tokens promoted by
+`v` through the unembedding) is direction-specific. Comparing the SAE decoder
+column against the interference-free direction for the *same feature* (§8), the
+lexical probe says `saeperp` wins decisively at `α = 6` (87.1 vs 66.7). Under the
+**shared** probe — re-encoding the generated text and reading the same target
+feature — the ranking reverses:
+
+| α | decoder direction: feature act. / dist-2 | interference-free: feature act. / dist-2 |
 |---|---|---|
-| objective | Gaussian vs flow vs matched spike vs LM-loss | `--objective` |
-| application rule | naive / OCD / OCD+gain / norm-preserving | `--baselines`, `gains` |
-| gain sweep | is the benefit specifically at `gain = 0`? | `method_grid(..., gains=[0,0.25,0.5,1.0])` |
-| architecture | 5.3M MLP vs low-rank vs the model's own MLP + LoRA | `--denoiser-kind` |
-| conditioning | FiLM on `r` vs unconditional | `conditional: false` |
-| trust term | does penalising `‖h* − h_s‖` help? | `--trust-weight` |
-| train α range | does training up to `α_max = 6` matter for α = 2? | `--alpha-max` |
-| direction source | random unit vectors vs train-split SAE directions | `--direction-source` |
-| positions | all tokens vs generated only vs last prompt token | `positions:` |
-| layer | 6 vs 4 vs 8 | `--layer` |
+| 0 | 7.15 / 0.938 | 7.15 / 0.938 |
+| 1 | 12.67 / 0.638 | 7.42 / 0.886 |
+| 2 | 15.93 / 0.380 | 7.55 / 0.846 |
+| 6 | 18.11 / 0.045 | 7.78 / 0.790 |
 
-`TBD` — fill from `results/summary_*.json` per run.
+The interference-free direction is far gentler on the model and barely expresses
+the concept. The lexical probe was measuring "does the model emit *this
+direction's* tokens", which is not the same question. **Use a probe that is fixed
+to the concept, not to the vector, whenever the vector changes.**
+
+### 7.3 Steering switches features off, it does not switch new ones on
+
+![Feature effects](figures/fig5_features.png)
+
+*Fig. 5 — `sae:2366`. Active SAE features per token fall from 274.8 (unsteered) to
+186 at α = 1 and recover only partially by α = 6; unrelated features newly
+switched on stay below 0.13 out of 24 576 at every α.*
+
+The superposition-interference hypothesis — that steering buys concept strength by
+lighting up hundreds of unrelated features — is **refuted** in this setting. The
+collateral L1 change is large (3 239 at α = 1, 19 070 at α = 6) but it is a broad
+*attenuation* of the features that were already on, not the appearance of new
+ones. Raw steering has the *lowest* interference ratio of all methods (31.6 at
+α = 6 vs 34.8 for OCD and 238.7 for norm-preserving).
+
+The practical reading: what a repair operator would have to undo is the drowning
+out of the rest of the residual stream by a vector 6× its norm — which is the one
+thing OCD is not allowed to do.
 
 ---
 
-## 10. Limitations and threats to validity
+## 8. The cheap idea that is not a denoiser
 
-1. **No LLM judge.** `concept_lexical` rewards *lexical* expression of a concept,
-   and a model can express a concept without emitting the promoted tokens. Two
-   probes reduce but do not remove this; the persona-vectors judge is the right
-   fix when an API is available.
-2. **One model, one site.** GPT-2 small at layer 6. Whether the constrained
-   objective still helps where the residual stream is higher-dimensional and
-   features less densely packed is untested.
-3. **The constraint preserves the component, not the effect.** Pinning
-   `⟨h*−h, v̂⟩ = α` does not pin the *downstream causal effect* of the steering:
-   the denoiser could in principle write something that cancels `v`'s influence
-   later while leaving the literal component intact. This would show up as a
-   collapse of the concept score with excellent perplexity, and it is exactly
-   what §8.1 and the concept axis are watching for. The trust term is the
-   available mitigation.
-4. **Prompt set.** 24 neutral prompts, 2 samples each. Fluency scores have
-   real variance at this sample size; treat differences below `TBD` as noise
-   (estimate by rerunning stage 3 with a different `--seed`).
-5. **`E‖h‖` normalisation** makes α comparable across vectors but hides that
-   different features have very different natural activation scales; the
-   per-feature reference in `features.json` is the place to look.
+Decoder columns are interference-prone because they are not orthogonal. To first
+order the SAE reads a perturbation as `Δf ≈ W_enc d`, so the direction producing a
+one-hot response is the ridge solution
+
+```
+d* = (W_encᵀ W_enc + λI)⁻¹ W_encᵀ e_t
+```
+
+— one 768×768 solve, zero cost at inference
+(`vectors.interference_free_direction`). Evaluated as 6 extra held-out directions
+(`saeperp:*`).
+
+Result (table in §7.2): it is dramatically gentler — at `α = 2`, distinct-2 0.846
+vs 0.380 and KL 5.1 vs 9.5 — but it moves the target feature almost not at all
+(7.55 vs 15.93). It is not a better steering vector; it is a *weaker* one that the
+model tolerates. Interesting as a control, and it is the reason §7.2 exists.
+
+---
+
+## 9. What I would change before concluding the method is dead
+
+The negative result of §5–6 is solid for the *L2* family (§4.2 proves the
+strongest member of it is empty). The LM-constrained objective deserves one more
+run, because the one reported here diverged:
+
+1. **Stabilise `lmc`.** Bound the correction — `out_scale ≈ 0.1` or
+   `--trust-weight 1e-3` — drop `lr` to `2e-4`, and raise the effective batch
+   (`lm_batch_size 16`, or gradient accumulation). Target: training CE approaching
+   the 3.63 floor at small `a`, and `‖h*−h_s‖ ≲ E‖h‖`.
+2. **Train and evaluate on the α range that matters.** All the interesting
+   structure is at `α ≤ 2`; `α = 6` is past total collapse for GPT-2 small and
+   contributes only noise to the aggregate.
+3. **Let the repair touch the parallel component under a budget** —
+   `gain ∈ (0,1)` with the effective α reported, instead of `gain = 0`. §6.1 says
+   the damage lives in that component; forbidding it outright may simply be the
+   wrong constraint. The falsification test then does the honest accounting.
+4. **A larger model.** At `d = 768` with `E‖h‖ = 112`, a rank-1 spike of 6·`E‖h‖`
+   is a catastrophic edit. Whether the same holds where the residual stream is
+   wider and features less densely packed is untested and is the most likely place
+   for the conclusion to change.
+5. **A judge for the concept axis.** Both probes here are lexical-ish; the
+   persona-vectors LLM judge would measure expression rather than token emission.
+
+---
+
+## 10. Limitations
+
+* One model, one site (GPT-2 small, layer 6), one steering-position policy.
+* 24 prompts × 2 samples per point. Differences below ~5 AUC points should be
+  treated as noise; the effects the conclusions rest on (identical-to-raw,
+  shrinkage factor 0.5, sign of the matched-α test) are far larger than that.
+* The SAE concept probe shares a basis with the SAE steering vectors. The
+  agreement of the shared probe with the lexical probe *within* a direction is the
+  only defence, and §7.2 shows how it fails *across* directions.
+* `concept_sae_score` as originally normalised (by the feature's p99 on natural
+  text) is meaningless for features with density < 1 %, where p99 = 0. The bug is
+  fixed in the code (normalisation now uses the mean over active tokens); the
+  numbers in this report use the raw mean feature activation, which is unaffected.
 
 ---
 
 ## 11. Related work
 
 * **GLP — Learning a Generative Meta-Model of LLM Activations** (Luo, Feng,
-  Darrell, Radford, Steinhardt) [glp]: diffusion models trained on ~1B residual
-  stream activations as a generative prior over a network's internal states;
-  applying that prior to steering interventions improves fluency and isolates
-  concepts better, with gains that scale as diffusion loss falls. Our method
-  targets the same failure but replaces the learned prior with a single-step,
-  constrained repair — cheaper to train and to serve, and correspondingly less
-  expressive. GLP is the upper bound this work is measured against, not a
-  competitor it claims to beat.
-* **ActAdd / CAA** (Turner et al.; Rimsky et al.): steering by adding
-  difference-of-means directions; the source of our persona-vector family and of
-  the position-policy ablation.
-* **SAE steering** (Bricken et al.; Templeton et al.; Cunningham et al.): decoder
-  directions as interpretable steering vectors, and the source of the
-  superposition-interference hypothesis in §8.3.
-* **Persona vectors** ([safety-research/persona_vectors]): the
-  fluency-vs-expression evaluation protocol we imitate without an API judge.
-* **Norm-preserving and projection-based steering**: the `norm` and `ablate_add`
-  baselines; the cheapest known fixes for the same problem, and the ones a new
-  method must actually beat.
+  Darrell, Radford, Steinhardt) [glp]: diffusion models over ~1B residual-stream
+  activations as a prior; applying it to steering improves fluency and isolates
+  concepts, with gains that grow as diffusion loss falls. The results here suggest
+  the gap between that and a one-step orthogonal correction is not a matter of
+  scale but of kind: a generative prior can *re-synthesise* an in-distribution
+  activation that still carries the concept, which is a strictly stronger
+  operation than correcting orthogonally to it.
+* **ActAdd / CAA** (Turner et al.; Rimsky et al.) — the difference-of-means
+  vectors used as the persona family here.
+* **SAE steering** (Bricken et al.; Templeton et al.; Cunningham et al.) — the
+  decoder-column steering vectors, and the source of the (refuted, §7.3)
+  interference hypothesis.
+* **Persona vectors** ([safety-research/persona_vectors]) — the
+  fluency-vs-expression protocol imitated here without an API judge.
 
 ---
 
@@ -451,37 +451,14 @@ if `collateral_l1` does not drop, the mechanism is something else and we say so.
 pip install -r requirements.txt
 python tests/test_core.py                 # no downloads
 bash scripts/run_all.sh --smoke-test      # ~1 min plumbing check
-bash scripts/run_all.sh                   # full run, ≈40 min on a T4
+bash scripts/run_all.sh                   # full run, ~2 h on a T4
+python report/make_report_figures.py      # regenerates every figure in this report
 ```
 
-Checkpoint: `TBD` (HuggingFace URL, pushed with `scripts/05_push_to_hub.py`).
-Code: `TBD` (GitHub URL). Environment and config are recorded in
-`artifacts/meta.json` for every run.
-
----
-
-## Appendix A — which command fills which cell
-
-| cell | produced by | file |
-|---|---|---|
-| `E‖h‖`, Table 1 | `01`, `04` | `artifacts/meta.json`, `results/geometry_main.json` |
-| Table 2 (identity cost) | `03` | `results/eval_rows_main.json`, rows with `alpha == 0` |
-| Table 3 (main) | `03` | `results/summary_main.json` |
-| Table 4 (matched effective α) | `04 --eval-rows ...` | `results/matched_effective_alpha_main.json` |
-| §8.3 interference | `04` | `results/interference_main.json` |
-| all figures | `03`, `04` | `results/figures/` |
-| training curves, wall-clock | `02` | `results/train_<tag>.json` |
-| qualitative samples | `03` | `sample` column of `results/eval_rows_main.csv` |
-
-## Appendix B — reading the numbers honestly
-
-* A method that wins on `AUC` but loses on `concept@fluency≥70` is winning in a
-  region nobody wants to operate in. Report both.
-* If the two concept probes disagree, say so and show both curves — that
-  disagreement is information about the probes, not a nuisance.
-* If §8.1 shows the gain is an α-rescaling, the correct conclusion is "the cheap
-  denoiser does not lift the Pareto front, and here is the analysis explaining
-  why" — which is a result, and a more useful one than a fragile win.
+Raw outputs: `results/eval_rows_main.{json,csv}` (1 248 rows),
+`results/summary_main.json`, `results/geometry_main.json`,
+`results/interference_main.json`, `results/matched_effective_alpha_main.json`,
+`results/train_<tag>.json`. Configuration and environment: `artifacts/meta.json`.
 
 [glp]: https://arxiv.org/abs/2602.06964
 [safety-research/persona_vectors]: https://github.com/safety-research/persona_vectors

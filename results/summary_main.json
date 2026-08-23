@@ -1,0 +1,119 @@
+[
+  {
+    "method": "clean",
+    "n_vectors": 16,
+    "auc_lexical": 0.8695652173913044,
+    "auc_sae": 100.0,
+    "concept@fluency70": 0.8695652173913044,
+    "concept@fluency50": 0.8695652173913044,
+    "mean_ppl": 46.65771630689904
+  },
+  {
+    "method": "denoise_naive[l2flow]",
+    "n_vectors": 16,
+    "auc_lexical": 25.671032760993413,
+    "auc_sae": 97.77227722772277,
+    "concept@fluency70": 15.06149391525161,
+    "concept@fluency50": 21.530954991502842,
+    "mean_ppl": 1022.9907835891199
+  },
+  {
+    "method": "denoise_naive[l2gauss]",
+    "n_vectors": 16,
+    "auc_lexical": 23.742094786535464,
+    "auc_sae": 91.66666666666667,
+    "concept@fluency70": 15.49857156009697,
+    "concept@fluency50": 21.802872168263782,
+    "mean_ppl": 2139.140487190741
+  },
+  {
+    "method": "denoise_naive[l2spike]",
+    "n_vectors": 16,
+    "auc_lexical": 36.25515388482839,
+    "auc_sae": 100.0,
+    "concept@fluency70": 33.38244431985507,
+    "concept@fluency50": 35.39764495801403,
+    "mean_ppl": 1616.444932283445
+  },
+  {
+    "method": "denoise_naive[lmc]",
+    "n_vectors": 16,
+    "auc_lexical": 16.7566287554882,
+    "auc_sae": 91.17161716171618,
+    "concept@fluency70": 11.768122490690367,
+    "concept@fluency50": 16.826389373892663,
+    "mean_ppl": 3523.2246771594196
+  },
+  {
+    "method": "denoise_naive[lora]",
+    "n_vectors": 16,
+    "auc_lexical": 24.560113337506625,
+    "auc_sae": 87.45874587458746,
+    "concept@fluency70": 19.25958460421015,
+    "concept@fluency50": 25.94641063305092,
+    "mean_ppl": 3107.987087713125
+  },
+  {
+    "method": "denoise_ocd[l2flow]",
+    "n_vectors": 16,
+    "auc_lexical": 31.167329422953948,
+    "auc_sae": 72.02970297029704,
+    "concept@fluency70": 21.379806314236667,
+    "concept@fluency50": 22.890033518024072,
+    "mean_ppl": 2059.611479571198
+  },
+  {
+    "method": "denoise_ocd[l2gauss]",
+    "n_vectors": 16,
+    "auc_lexical": 28.840663600715693,
+    "auc_sae": 63.28382838283829,
+    "concept@fluency70": 25.503355704697988,
+    "concept@fluency50": 25.503355704697988,
+    "mean_ppl": 2548.5177888323724
+  },
+  {
+    "method": "denoise_ocd[l2spike]",
+    "n_vectors": 16,
+    "auc_lexical": 36.20301197454853,
+    "auc_sae": 81.68316831683168,
+    "concept@fluency70": 33.328096493768115,
+    "concept@fluency50": 35.39764495801403,
+    "mean_ppl": 1878.0761349462027
+  },
+  {
+    "method": "denoise_ocd[lmc]",
+    "n_vectors": 16,
+    "auc_lexical": 16.57696804697746,
+    "auc_sae": 69.3069306930693,
+    "concept@fluency70": 9.236847403107348,
+    "concept@fluency50": 15.875646607098744,
+    "mean_ppl": 3950.5060366466832
+  },
+  {
+    "method": "denoise_ocd[lora]",
+    "n_vectors": 16,
+    "auc_lexical": 24.640185978755465,
+    "auc_sae": 73.10231023102311,
+    "concept@fluency70": 20.97268898222975,
+    "concept@fluency50": 25.43712678853861,
+    "mean_ppl": 3636.752207477444
+  },
+  {
+    "method": "norm",
+    "n_vectors": 16,
+    "auc_lexical": 22.247796503124363,
+    "auc_sae": 69.14191419141913,
+    "concept@fluency70": 19.24022262967748,
+    "concept@fluency50": 19.839208837083987,
+    "mean_ppl": 857.6263266896793
+  },
+  {
+    "method": "raw",
+    "n_vectors": 16,
+    "auc_lexical": 36.20301197454853,
+    "auc_sae": 81.68316831683168,
+    "concept@fluency70": 33.328096493768115,
+    "concept@fluency50": 35.39764495801403,
+    "mean_ppl": 1878.0761349462027
+  }
+]

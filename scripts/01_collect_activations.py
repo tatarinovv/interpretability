@@ -80,14 +80,14 @@ def main() -> None:
             # normalise the SAE concept score in stage 3
             fs = sae_feature_stats(sae, lm, texts[:200], int(fid))
             val_vectors.append({"name": f"sae:{fid}", "v": v_val[i], "source": "sae",
-                                "feature_id": int(fid), "ref": max(fs["p99"], 1e-3),
+                                "feature_id": int(fid), "ref": max(fs["nonzero_mean"], 1e-3),
                                 "feature_stats": fs})
-            print(f"[01]   sae:{fid} density={fs['density']:.4f} p99={fs['p99']:.3f}")
+            print(f"[01]   sae:{fid} density={fs['density']:.4f} scale={fs['nonzero_mean']:.2f}")
             if cfg.get("use_decorrelated_vectors", True):
                 # same target feature, interference-minimising direction (zero-cost control)
                 d = interference_free_direction(sae, int(fid), ridge=cfg["decorr_ridge"]).cpu()
                 val_vectors.append({"name": f"saeperp:{fid}", "v": d, "source": "sae_decorr",
-                                    "feature_id": int(fid), "ref": max(fs["p99"], 1e-3),
+                                    "feature_id": int(fid), "ref": max(fs["nonzero_mean"], 1e-3),
                                     "cos_with_decoder": float((d @ v_val[i]).item())})
 
     for pv in build_persona_vectors(lm):

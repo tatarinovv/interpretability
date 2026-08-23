@@ -26,9 +26,9 @@ objective: lm_constrained
 apply_mode: ocd
 steps: 1500
 batch_size: 2048
-lr: 1.0e-3
+lr: 1.0e-3            # stage 2 overrides this to 2e-4 for the LM-constrained runs
 alpha_max: 6.0
-lm_batch_size: 4
+lm_batch_size: 8
 lm_seq_len: 128
 trust_weight: 0.0
 direction_source: random

@@ -18,10 +18,14 @@ python scripts/02_train_denoiser.py --objective l2_gauss --apply-mode naive --ta
 python scripts/02_train_denoiser.py --objective l2_flow  --apply-mode naive --tag l2flow  $EXTRA
 # (c) matched corruption: a single random rank-1 spike, trained under the OCD rule
 python scripts/02_train_denoiser.py --objective l2_spike --apply-mode ocd   --tag l2spike $EXTRA
-# (d) ours: constrained LM-loss objective
-python scripts/02_train_denoiser.py --objective lm_constrained --apply-mode ocd --tag lmc $EXTRA
+# (d) ours: constrained LM-loss objective.
+#     The first run of this diverged (correction norm 35x E||h||); these are the
+#     stabilised settings recommended in report/report.md section 9.
+python scripts/02_train_denoiser.py --objective lm_constrained --apply-mode ocd \
+      --lr 2e-4 --trust-weight 1e-3 --alpha-max 3 --tag lmc $EXTRA
 # (e) same objective, but the denoiser *is* the model's own MLP + LoRA
 python scripts/02_train_denoiser.py --objective lm_constrained --apply-mode ocd \
+      --lr 2e-4 --trust-weight 1e-3 --alpha-max 3 \
       --denoiser-kind model_mlp --rank 16 --tag lora $EXTRA
 
 echo "=== 3/4 alpha sweep / Pareto fronts ==="

@@ -121,6 +121,10 @@ def sae_feature_stats(sae, lm: HookedLM, texts: Sequence[str], feature_id: int,
         acts.append(f.cpu())
     a = torch.cat(acts)
     nz = a[a > 0]
+    # NOTE: do not use p99 as the reference scale.  SAE features are sparse -- for
+    # any feature with density < 1% the 99th percentile is exactly 0, which makes
+    # every concept score saturate at 100.  ``nonzero_mean`` (the mean over the
+    # tokens where the feature actually fires) is the scale that behaves.
     return {
         "mean": float(a.mean()),
         "p99": float(torch.quantile(a, 0.99)) if a.numel() else 0.0,

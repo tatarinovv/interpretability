@@ -1,9 +1,9 @@
 __pycache__/
 *.pyc
-artifacts/
-results/*
-!results/.gitkeep
-.ipynb_checkpoints/
 *.pt
+artifacts/*
+!artifacts/meta.json
+!artifacts/features.json
+.ipynb_checkpoints/
 .DS_Store
 .venv/

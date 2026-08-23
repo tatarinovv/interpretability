@@ -9,8 +9,32 @@ trained on, and perplexity blows up. [GLP][glp] fixes this by learning a
 generative model of activations and denoising with flow matching — accurate, but
 expensive to train and to serve.
 
-This repo asks how far a *single-step, ~5M-parameter* denoiser gets, and — more
+This repo asks how far a *single-step, 7.9M-parameter* denoiser gets, and — more
 importantly — under what rule it must be applied to be worth anything at all.
+The answer, measured rather than assumed, is below.
+
+## Result
+
+**The cheap denoiser does not lift the Pareto front.** Across 16 held-out
+directions, 7 values of α, 5 denoiser variants and 3 fluency axes, nothing beats
+plain `h + αv` — and the falsification test below shows why every variant that
+looks like it helps is really just shrinking α. What the run did establish:
+
+* an **exact degeneracy**: training an L2 denoiser on the corruption it meets at
+  inference, under the projection rule that protects the steering, has the
+  identity as its global optimum — proved in §4.2 of the report and confirmed
+  bit-for-bit in 96/96 evaluation cells;
+* the naive denoiser is an **α-knob**, exactly as the linear-Gaussian analysis
+  predicts (requested α = 6 → effective α = 2.94; norm-preserving steering
+  saturates at 0.83 whatever you ask for);
+* **pinning the component along `v` does not pin its causal effect** — the
+  LM-constrained variant keeps ⟨h*−h, v̂⟩ = α exactly, halves the distributional
+  damage, and loses the concept anyway;
+* two measurement traps that will fool a repeat of this experiment: perplexity is
+  **non-monotone** in α on GPT-2 (degenerate repetition is easy to predict), and a
+  logit-lens concept probe **cannot compare two different steering directions**.
+
+Full write-up with numbers and figures: [`report/report.md`](report/report.md).
 
 ## The one idea worth remembering
 
@@ -36,8 +60,8 @@ that would otherwise be degenerate: **minimise the frozen LM's cross-entropy on
 natural text while a random rank-1 spike is being injected.** It cannot cheat by
 removing the spike, so the only way down is to repair the collateral damage.
 
-Full method, hypotheses and analysis plan: [`report/report.md`](report/report.md).
-Ideas that did not make it into the main method: [`IDEAS.md`](IDEAS.md).
+It is a clean guarantee — and §6.2 of the report shows it is a weaker one than it
+looks. Ideas that did not make it into the main method: [`IDEAS.md`](IDEAS.md).
 
 ## What is in here
 
@@ -55,7 +79,8 @@ src/steerdn/
   analysis.py     effective-α falsification test, off-manifold geometry,
                   SAE feature-interference study
 scripts/          01 collect → 02 train → 03 evaluate → 04 analyse → 05 push to HF
-notebooks/        colab_run.ipynb — the whole pipeline on a free T4
+notebooks/        colab_upload_ru.ipynb (upload-a-zip) and colab_run.ipynb (git clone)
+report/           report.md, figures/, make_report_figures.py
 tests/            unit tests that need no model download
 ```
 
@@ -71,7 +96,7 @@ bash scripts/run_all.sh --smoke-test # ~1 min, tiny random-weight model
 ## Run
 
 ```bash
-bash scripts/run_all.sh              # full pipeline, ≈40 min on a T4
+bash scripts/run_all.sh              # full pipeline, ≈2 h on a T4
 ```
 
 or stage by stage:
@@ -84,7 +109,8 @@ python scripts/04_analysis.py       --config configs/colab_t4.yaml --ckpts lmc \
                                     --eval-rows results/eval_rows_main.json
 ```
 
-Everything lands in `results/` (JSON + CSV + `figures/`).
+Everything lands in `results/` (JSON + CSV + `figures/`); `python report/make_report_figures.py`
+rebuilds every figure in the report from those files.
 
 ## Experimental setup
 
@@ -115,4 +141,4 @@ python scripts/05_push_to_hub.py --ckpt lmc --repo YOURNAME/gpt2-steering-denois
 * [3] Turner et al., *Activation Addition* (ActAdd); Rimsky et al., *Contrastive Activation Addition*.
 * [4] [`safety-research/persona_vectors`](https://github.com/safety-research/persona_vectors) — the fluency/expression evaluation protocol this repo imitates without an API judge.
 
-[glp]: https://arxiv.org/abs/2510.19217
+[glp]: https://arxiv.org/abs/2602.06964
